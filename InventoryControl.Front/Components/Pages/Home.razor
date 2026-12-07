@@ -1,0 +1,56 @@
+@page "/"
+@inject ApiClient Api
+
+<PageTitle>Обзор — InventoryControl</PageTitle>
+
+<h1>Обзор запасов</h1>
+
+@if (error is not null) { <div class="alert alert-error">@error</div> }
+@if (products is null) { <p class="muted">Загрузка…</p> }
+else
+{
+    <div class="stats">
+        <div class="stat"><span class="muted">Товаров</span><b>@products.Count</b></div>
+        <div class="stat"><span class="muted">Пора заказать</span><b>@toOrder.Count</b></div>
+        <div class="stat"><span class="muted">Поставщиков</span><b>@suppliersCount</b></div>
+        <div class="stat"><span class="muted">Заказов в пути</span><b>@ordersInTransit</b></div>
+    </div>
+
+    <h2>Товары, которые пора заказать</h2>
+    <p class="muted">Точка заказа ROP = d · L + SS, где d — средние продажи в день за 30 дней, L — срок поставки, SS — страховой запас.</p>
+    @if (toOrder.Count == 0) { <p>Все товары выше точки заказа.</p> }
+    else
+    {
+        <table>
+            <thead><tr><th>Артикул</th><th>Товар</th><th>Поставщик</th><th class="num">Остаток</th><th class="num">ROP</th></tr></thead>
+            <tbody>
+            @foreach (var p in toOrder)
+            {
+                <tr><td>@p.Article</td><td>@p.Name</td><td>@(p.Supplier?.Name ?? "—")</td>
+                    <td class="num">@p.Stock</td><td class="num">@p.ReorderPoint(today)</td></tr>
+            }
+            </tbody>
+        </table>
+    }
+}
+
+@code {
+    private List<Product>? products;
+    private List<Product> toOrder = new();
+    private int suppliersCount, ordersInTransit;
+    private string? error;
+    private readonly DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+
+    protected override async Task OnInitializedAsync()
+    {
+        try
+        {
+            products = await Api.GetAllAsync<Product>("products");
+            toOrder = products.Where(p => p.NeedsReorder(today)).ToList();
+            suppliersCount = (await Api.GetAllAsync<Supplier>("suppliers")).Count;
+            ordersInTransit = (await Api.GetAllAsync<PurchaseOrder>("orders"))
+                .Count(o => o.Status is OrderStatus.Created or OrderStatus.Sent);
+        }
+        catch (Exception ex) { error = "Не удалось связаться с API: " + ex.Message; }
+    }
+}

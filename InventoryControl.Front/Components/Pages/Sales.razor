@@ -1,0 +1,149 @@
+@page "/sales"
+@inject ApiClient Api
+
+<PageTitle>Продажи — InventoryControl</PageTitle>
+
+<h1>Продажи</h1>
+
+<div class="toolbar">
+    <button class="btn btn-primary" @onclick="StartCreate">Добавить продажу</button>
+    <button class="btn" @onclick="LoadAsync">Обновить список</button>
+    <label class="muted">Товар:
+        <select @bind="filterProductId" @bind:after="ApplyFilter">
+            <option value="">все</option>
+            @foreach (var p in products) { <option value="@p.Id">@p.Article @p.Name</option> }
+        </select>
+    </label>
+</div>
+
+@if (error is not null) { <div class="alert alert-error">@error</div> }
+@if (message is not null) { <div class="alert alert-ok">@message</div> }
+
+@if (edit is not null)
+{
+    <div class="card">
+        <h2>@(isNew ? "Новая продажа" : "Изменение продажи")</h2>
+        <div class="form-grid">
+            <label>Товар
+                <select @bind="productId">
+                    <option value="">— выберите —</option>
+                    @foreach (var p in products) { <option value="@p.Id">@p.Article @p.Name</option> }
+                </select>
+            </label>
+            <label>Дата <input type="date" @bind="edit.Date" /></label>
+            <label>Количество, шт. <input type="number" min="0" @bind="edit.Quantity" /></label>
+        </div>
+        <p>
+            <button class="btn btn-primary" @onclick="SaveAsync">Сохранить</button>
+            <button class="btn" @onclick="() => edit = null">Отмена</button>
+        </p>
+    </div>
+}
+
+@if (selected is not null)
+{
+    <div class="card">
+        <h2>Продажа от @selected.Date.ToString("dd.MM.yyyy")</h2>
+        <p>Товар: @selected.Product?.Article @selected.Product?.Name. Количество: @selected.Quantity шт.</p>
+        <p class="muted">Id: @selected.Id</p>
+        <button class="btn" @onclick="() => selected = null">Закрыть</button>
+    </div>
+}
+
+@if (shown is null) { <p class="muted">Загрузка…</p> }
+else
+{
+    <p class="muted">Записей: @shown.Count</p>
+    <table>
+        <thead><tr><th>Дата</th><th>Товар</th><th class="num">Количество</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var s in shown)
+        {
+            <tr>
+                <td>@s.Date.ToString("dd.MM.yyyy")</td>
+                <td>@s.Product?.Article @s.Product?.Name</td>
+                <td class="num">@s.Quantity</td>
+                <td>
+                    <button class="btn" @onclick="() => OpenAsync(s.Id)">Открыть</button>
+                    <button class="btn" @onclick="() => StartEdit(s)">Изменить</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteAsync(s)">Удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<Sale>? sales, shown;
+    private List<Product> products = new();
+    private Sale? edit, selected;
+    private bool isNew;
+    private string productId = "", filterProductId = "";
+    private string? error, message;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            error = null;
+            sales = await Api.GetAllAsync<Sale>("sales");
+            products = await Api.GetAllAsync<Product>("products");
+            ApplyFilter();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private void ApplyFilter()
+        => shown = Guid.TryParse(filterProductId, out var id) ? sales?.Where(s => s.ProductId == id).ToList() : sales;
+
+    private async Task OpenAsync(Guid id)
+    {
+        try { selected = await Api.GetByIdAsync<Sale>("sales", id); }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private void StartCreate()
+    {
+        isNew = true; message = null;
+        edit = new Sale { Date = DateOnly.FromDateTime(DateTime.Today), Quantity = 1 };
+        productId = filterProductId;
+    }
+
+    private void StartEdit(Sale s)
+    {
+        isNew = false; message = null;
+        edit = new Sale { Id = s.Id, Date = s.Date, Quantity = s.Quantity, ProductId = s.ProductId };
+        productId = s.ProductId.ToString();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (edit is null) return;
+        if (!Guid.TryParse(productId, out var pid)) { error = "Выберите товар."; return; }
+        edit.ProductId = pid;
+        try
+        {
+            if (isNew) await Api.CreateAsync("sales", edit);
+            else await Api.UpdateAsync("sales", edit.Id, edit);
+            message = isNew ? "Продажа добавлена." : "Продажа изменена.";
+            edit = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private async Task DeleteAsync(Sale s)
+    {
+        try
+        {
+            await Api.DeleteAsync("sales", s.Id);
+            message = "Продажа удалена.";
+            if (selected?.Id == s.Id) selected = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+}

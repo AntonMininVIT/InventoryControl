@@ -1,0 +1,179 @@
+@page "/orders"
+@inject ApiClient Api
+
+<PageTitle>Заказы поставщикам — InventoryControl</PageTitle>
+
+<h1>Заказы поставщикам</h1>
+
+<div class="toolbar">
+    <button class="btn btn-primary" @onclick="StartCreate">Создать заказ</button>
+    <button class="btn" @onclick="LoadAsync">Обновить список</button>
+</div>
+<p class="muted">Когда заказ переводится в статус «Получен», его количество прибавляется к остатку товара.</p>
+
+@if (error is not null) { <div class="alert alert-error">@error</div> }
+@if (message is not null) { <div class="alert alert-ok">@message</div> }
+
+@if (edit is not null)
+{
+    <div class="card">
+        <h2>@(isNew ? "Новый заказ" : "Изменение заказа")</h2>
+        <div class="form-grid">
+            <label>Товар
+                <select @bind="productId" @bind:after="OnProductChanged">
+                    <option value="">— выберите —</option>
+                    @foreach (var p in products) { <option value="@p.Id">@p.Article @p.Name</option> }
+                </select>
+            </label>
+            <label>Поставщик
+                <select @bind="supplierId">
+                    <option value="">— выберите —</option>
+                    @foreach (var s in suppliers) { <option value="@s.Id">@s.Name</option> }
+                </select>
+            </label>
+            <label>Дата заказа <input type="date" @bind="edit.OrderDate" /></label>
+            <label>Количество, шт. <input type="number" min="1" @bind="edit.Quantity" /></label>
+            <label>Статус
+                <select @bind="edit.Status">
+                    @foreach (var st in Enum.GetValues<OrderStatus>()) { <option value="@st">@StatusName(st)</option> }
+                </select>
+            </label>
+        </div>
+        <p>
+            <button class="btn btn-primary" @onclick="SaveAsync">Сохранить</button>
+            <button class="btn" @onclick="() => edit = null">Отмена</button>
+        </p>
+    </div>
+}
+
+@if (selected is not null)
+{
+    <div class="card">
+        <h2>Заказ от @selected.OrderDate.ToString("dd.MM.yyyy")</h2>
+        <p>Товар: @selected.Product?.Article @selected.Product?.Name, @selected.Quantity шт. Поставщик: @selected.Supplier?.Name</p>
+        <p>Статус: @StatusName(selected.Status). Ожидаемая дата прихода: @(selected.ExpectedDate?.ToString("dd.MM.yyyy") ?? "—")</p>
+        <p class="muted">Id: @selected.Id</p>
+        <button class="btn" @onclick="() => selected = null">Закрыть</button>
+    </div>
+}
+
+@if (orders is null) { <p class="muted">Загрузка…</p> }
+else
+{
+    <table>
+        <thead><tr><th>Дата</th><th>Товар</th><th>Поставщик</th><th class="num">Кол-во</th><th>Статус</th><th>Приход</th><th></th></tr></thead>
+        <tbody>
+        @foreach (var o in orders)
+        {
+            <tr>
+                <td>@o.OrderDate.ToString("dd.MM.yyyy")</td>
+                <td>@o.Product?.Article @o.Product?.Name</td>
+                <td>@o.Supplier?.Name</td>
+                <td class="num">@o.Quantity</td>
+                <td>@StatusName(o.Status)</td>
+                <td>@(o.ExpectedDate?.ToString("dd.MM.yyyy") ?? "—")</td>
+                <td>
+                    <button class="btn" @onclick="() => OpenAsync(o.Id)">Открыть</button>
+                    <button class="btn" @onclick="() => StartEdit(o)">Изменить</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteAsync(o)">Удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<PurchaseOrder>? orders;
+    private List<Product> products = new();
+    private List<Supplier> suppliers = new();
+    private PurchaseOrder? edit, selected;
+    private bool isNew;
+    private string productId = "", supplierId = "";
+    private string? error, message;
+
+    private static string StatusName(OrderStatus s) => s switch
+    {
+        OrderStatus.Created => "Создан",
+        OrderStatus.Sent => "Отправлен",
+        OrderStatus.Received => "Получен",
+        OrderStatus.Cancelled => "Отменён",
+        _ => s.ToString()
+    };
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        try
+        {
+            error = null;
+            orders = await Api.GetAllAsync<PurchaseOrder>("orders");
+            products = await Api.GetAllAsync<Product>("products");
+            suppliers = await Api.GetAllAsync<Supplier>("suppliers");
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private async Task OpenAsync(Guid id)
+    {
+        try { selected = await Api.GetByIdAsync<PurchaseOrder>("orders", id); }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    // При выборе товара подставляем его поставщика
+    private void OnProductChanged()
+    {
+        if (Guid.TryParse(productId, out var pid))
+        {
+            var p = products.FirstOrDefault(x => x.Id == pid);
+            if (p?.SupplierId is Guid sid) supplierId = sid.ToString();
+        }
+    }
+
+    private void StartCreate()
+    {
+        isNew = true; message = null;
+        edit = new PurchaseOrder { OrderDate = DateOnly.FromDateTime(DateTime.Today), Quantity = 10 };
+        productId = supplierId = "";
+    }
+
+    private void StartEdit(PurchaseOrder o)
+    {
+        isNew = false; message = null;
+        edit = new PurchaseOrder { Id = o.Id, OrderDate = o.OrderDate, Quantity = o.Quantity, Status = o.Status,
+                                   ProductId = o.ProductId, SupplierId = o.SupplierId };
+        productId = o.ProductId.ToString();
+        supplierId = o.SupplierId.ToString();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (edit is null) return;
+        if (!Guid.TryParse(productId, out var pid) || !Guid.TryParse(supplierId, out var sid))
+        { error = "Выберите товар и поставщика."; return; }
+        if (edit.Quantity <= 0) { error = "Количество должно быть больше нуля."; return; }
+        edit.ProductId = pid; edit.SupplierId = sid;
+        try
+        {
+            if (isNew) await Api.CreateAsync("orders", edit);
+            else await Api.UpdateAsync("orders", edit.Id, edit);
+            message = isNew ? "Заказ создан." : "Заказ изменён.";
+            edit = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private async Task DeleteAsync(PurchaseOrder o)
+    {
+        try
+        {
+            await Api.DeleteAsync("orders", o.Id);
+            message = "Заказ удалён.";
+            if (selected?.Id == o.Id) selected = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+}

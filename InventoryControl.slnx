@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="InventoryControl.API/InventoryControl.API.csproj" />
+  <Project Path="InventoryControl.Domain/InventoryControl.Domain.csproj" />
+  <Project Path="InventoryControl.Front/InventoryControl.Front.csproj" />
+  <Project Path="InventoryControl.Infrastructure/InventoryControl.Infrastructure.csproj" />
+</Solution>

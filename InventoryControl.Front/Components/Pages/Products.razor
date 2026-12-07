@@ -1,0 +1,160 @@
+@page "/products"
+@inject ApiClient Api
+
+<PageTitle>Товары — InventoryControl</PageTitle>
+
+<h1>Товары</h1>
+
+<div class="toolbar">
+    <button class="btn btn-primary" @onclick="StartCreate">Добавить товар</button>
+    <button class="btn" @onclick="LoadAsync">Обновить список</button>
+</div>
+
+@if (error is not null) { <div class="alert alert-error">@error</div> }
+@if (message is not null) { <div class="alert alert-ok">@message</div> }
+
+@if (edit is not null)
+{
+    <div class="card">
+        <h2>@(isNew ? "Новый товар" : "Изменение товара")</h2>
+        <div class="form-grid">
+            <label>Артикул <input @bind="edit.Article" /></label>
+            <label>Название <input @bind="edit.Name" /></label>
+            <label>Остаток, шт. <input type="number" min="0" @bind="edit.Stock" /></label>
+            <label>Срок поставки L, дней <input type="number" min="0" @bind="edit.LeadTimeDays" /></label>
+            <label>Страховой запас SS, шт. <input type="number" min="0" @bind="edit.SafetyStock" /></label>
+            <label>Поставщик
+                <select @bind="supplierId">
+                    <option value="">— не выбран —</option>
+                    @foreach (var s in suppliers) { <option value="@s.Id">@s.Name</option> }
+                </select>
+            </label>
+        </div>
+        <p>
+            <button class="btn btn-primary" @onclick="SaveAsync">Сохранить</button>
+            <button class="btn" @onclick="() => edit = null">Отмена</button>
+        </p>
+    </div>
+}
+
+@if (selected is not null)
+{
+    <div class="card">
+        <h2>Товар @selected.Article: @selected.Name</h2>
+        <p>Поставщик: @(selected.Supplier?.Name ?? "—"). Остаток: @selected.Stock шт.</p>
+        <p>Средние продажи d = @selected.AverageDailySales(today).ToString("0.##") шт./день,
+           L = @selected.LeadTimeDays дн., SS = @selected.SafetyStock шт.</p>
+        <p><b>Точка заказа ROP = d · L + SS = @selected.ReorderPoint(today) шт.</b>
+           @if (selected.NeedsReorder(today)) { <span class="badge badge-red">пора заказать</span> }
+           else { <span class="badge badge-green">запаса хватает</span> }</p>
+        <p class="muted">Продаж в истории: @selected.Sales.Count. Id: @selected.Id</p>
+        <button class="btn" @onclick="() => selected = null">Закрыть</button>
+    </div>
+}
+
+@if (products is null) { <p class="muted">Загрузка…</p> }
+else
+{
+    <table>
+        <thead>
+            <tr><th>Артикул</th><th>Название</th><th>Поставщик</th><th class="num">Остаток</th>
+                <th class="num">L, дн.</th><th class="num">SS</th><th class="num">d, шт./день</th>
+                <th class="num">ROP</th><th>Статус</th><th></th></tr>
+        </thead>
+        <tbody>
+        @foreach (var p in products)
+        {
+            <tr>
+                <td>@p.Article</td><td>@p.Name</td><td>@(p.Supplier?.Name ?? "—")</td>
+                <td class="num">@p.Stock</td><td class="num">@p.LeadTimeDays</td><td class="num">@p.SafetyStock</td>
+                <td class="num">@p.AverageDailySales(today).ToString("0.##")</td>
+                <td class="num">@p.ReorderPoint(today)</td>
+                <td>@if (p.NeedsReorder(today)) { <span class="badge badge-red">заказать</span> }
+                    else { <span class="badge badge-green">норма</span> }</td>
+                <td>
+                    <button class="btn" @onclick="() => OpenAsync(p.Id)">Открыть</button>
+                    <button class="btn" @onclick="() => StartEdit(p)">Изменить</button>
+                    <button class="btn btn-danger" @onclick="() => DeleteAsync(p)">Удалить</button>
+                </td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+@code {
+    private List<Product>? products;
+    private List<Supplier> suppliers = new();
+    private Product? edit, selected;
+    private bool isNew;
+    private string supplierId = "";
+    private string? error, message;
+    private readonly DateOnly today = DateOnly.FromDateTime(DateTime.Today);
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    // GET api/products, GET api/suppliers
+    private async Task LoadAsync()
+    {
+        try
+        {
+            error = null;
+            products = await Api.GetAllAsync<Product>("products");
+            suppliers = await Api.GetAllAsync<Supplier>("suppliers");
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    // GET api/products/{id}
+    private async Task OpenAsync(Guid id)
+    {
+        try { selected = await Api.GetByIdAsync<Product>("products", id); }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    private void StartCreate()
+    {
+        isNew = true; message = null;
+        edit = new Product { LeadTimeDays = 14 };
+        supplierId = "";
+    }
+
+    private void StartEdit(Product p)
+    {
+        isNew = false; message = null;
+        edit = new Product { Id = p.Id, Article = p.Article, Name = p.Name, Stock = p.Stock,
+                             LeadTimeDays = p.LeadTimeDays, SafetyStock = p.SafetyStock, SupplierId = p.SupplierId };
+        supplierId = p.SupplierId?.ToString() ?? "";
+    }
+
+    // POST api/products или PUT api/products/{id}
+    private async Task SaveAsync()
+    {
+        if (edit is null) return;
+        if (string.IsNullOrWhiteSpace(edit.Article) || string.IsNullOrWhiteSpace(edit.Name))
+        { error = "Заполните артикул и название."; return; }
+        edit.SupplierId = Guid.TryParse(supplierId, out var sid) ? sid : null;
+        try
+        {
+            if (isNew) await Api.CreateAsync("products", edit);
+            else await Api.UpdateAsync("products", edit.Id, edit);
+            message = isNew ? "Товар добавлен." : "Товар изменён.";
+            edit = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+
+    // DELETE api/products/{id}
+    private async Task DeleteAsync(Product p)
+    {
+        try
+        {
+            await Api.DeleteAsync("products", p.Id);
+            message = $"Товар {p.Article} удалён.";
+            if (selected?.Id == p.Id) selected = null;
+            await LoadAsync();
+        }
+        catch (Exception ex) { error = ex.Message; }
+    }
+}
